@@ -24,6 +24,7 @@ public class OreSimClient implements ClientModInitializer {
 
     private final OreSim oreSim = new OreSim();
     private KeyMapping toggleKey;
+    private boolean openGuiQueued;
 
     @Override
     public void onInitializeClient() {
@@ -38,7 +39,11 @@ public class OreSimClient implements ClientModInitializer {
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
             dispatcher.register(ClientCommands.literal("oresim").executes(context -> {
-                Minecraft.getInstance().setScreenAndShow(new OreSimScreen());
+                // Opening the screen from inside the chat submit path would be
+                // undone by ChatScreen's own close sequence (it calls
+                // gui.setScreen(null) right after the command returns), so
+                // queue the screen for the next client tick instead.
+                openGuiQueued = true;
                 return 1;
             }));
 
@@ -57,6 +62,10 @@ public class OreSimClient implements ClientModInitializer {
     }
 
     private void onTick() {
+        if (openGuiQueued) {
+            openGuiQueued = false;
+            Minecraft.getInstance().setScreenAndShow(new OreSimScreen());
+        }
         while (toggleKey.consumeClick()) {
             oreSim.toggle();
         }

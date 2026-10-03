@@ -20,10 +20,10 @@ own client-side mod.
 - **Multiplayer:** run `/setoresimseed <seed>` once per world, then press **X**.
   Seeds follow vanilla rules: numeric text is used as a literal seed, any other
   text is hashed (like typing a word into the world creation screen).
-- Only **hidden** ores are drawn. If you can already see an ore normally — it
-  is exposed to air or has been mined out — no box is drawn for it. Boxes exist
-  purely to reveal what the seed predicts and the eye cannot see, which is
-  exactly what anti-xray hides from the client.
+- Rendering is **purely seed-driven**: every simulated position gets a box,
+  including ores you can already see, and the client world state is never
+  consulted. Anti-xray fake blocks can therefore neither suppress nor fake a
+  box — the boxes always show what the seed says actually generated.
 - The `/oresim` GUI has an on/off toggle for every ore type.
 
 The simulation mirrors vanilla's ore decoration (count, rarity, height range,
@@ -54,8 +54,8 @@ The mod jar is written to `build/libs/oresim-by-gumark-<version>.jar`.
   are visible through terrain.
 - The overlay covers a 5-chunk taxi-cap radius around the player.
 - World edits by players (or anything that changes blocks before the
-  simulation sees the chunk) can cause rare false positives; boxes disappear
-  as soon as the position becomes exposed to air.
+  simulation sees the chunk) can cause rare false positives. Because rendering
+  is seed-only, boxes stay even after the ore itself has been mined out.
 
 ## Credits
 

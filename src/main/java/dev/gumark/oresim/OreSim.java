@@ -225,8 +225,11 @@ public class OreSim {
             if (!OverlayToggles.isEnabled(ore.type)) continue;
             GizmoStyle style = GizmoStyle.stroke(ore.type.color);
             for (BlockPos pos : oreRenders.getValue()) {
-                // Hide boxes whose block has been mined out or exposed.
-                if (!mc.level.getBlockState(pos).canOcclude()) continue;
+                // Only draw the ores you could NOT see anyway: if the position
+                // is exposed to air (or mined out) the real block already
+                // renders, so skip it. Positions come purely from the seed
+                // simulation, so anti-xray fake blocks never suppress a box.
+                if (isVisibleNormally(pos)) continue;
                 Gizmos.cuboid(pos, style).setAlwaysOnTop();
             }
         }
@@ -396,5 +399,15 @@ public class OreSim {
             }
         }
         return false;
+    }
+
+    /**
+     * True when the player can already see this position: the block is exposed
+     * to air (so the game renders the real ore itself) or gone entirely. Only
+     * fully buried positions — the ones that exist solely thanks to the seed
+     * prediction — get a box.
+     */
+    private boolean isVisibleNormally(BlockPos pos) {
+        return isAdjacentToAir(mc.level, pos) || mc.level.getBlockState(pos).isAir();
     }
 }

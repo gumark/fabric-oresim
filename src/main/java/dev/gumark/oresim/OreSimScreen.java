@@ -7,7 +7,7 @@ import net.minecraft.network.chat.Component;
 
 /**
  * The {@code /oresim} overlay configuration screen: one on/off toggle per
- * ore type, plus water and lava.
+ * ore type.
  */
 public class OreSimScreen extends Screen {
     private static final Component TITLE = Component.literal("OreSim by gumark");

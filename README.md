@@ -20,12 +20,11 @@ own client-side mod.
 - **Multiplayer:** run `/setoresimseed <seed>` once per world, then press **X**.
   Seeds follow vanilla rules: numeric text is used as a literal seed, any other
   text is hashed (like typing a word into the world creation screen).
-- Boxes are hidden automatically once the ore is mined out or exposed to air.
-- The `/oresim` GUI has an on/off toggle for every ore type plus **Water** and
-  **Lava**. Water and lava are revealed from the real world (not simulated):
-  hidden fluid blocks — underground pools, aquifers, lava pockets — are drawn
-  through walls, while surface water (oceans, rivers, lakes) is skipped since
-  it is visible anyway.
+- Only **hidden** ores are drawn. If you can already see an ore normally — it
+  is exposed to air or has been mined out — no box is drawn for it. Boxes exist
+  purely to reveal what the seed predicts and the eye cannot see, which is
+  exactly what anti-xray hides from the client.
+- The `/oresim` GUI has an on/off toggle for every ore type.
 
 The simulation mirrors vanilla's ore decoration (count, rarity, height range,
 vein shape, air-exposure discard) driven by the vanilla placed-feature data for
@@ -55,8 +54,8 @@ The mod jar is written to `build/libs/oresim-by-gumark-<version>.jar`.
   are visible through terrain.
 - The overlay covers a 5-chunk taxi-cap radius around the player.
 - World edits by players (or anything that changes blocks before the
-  simulation sees the chunk) can cause rare false positives; the boxes
-  disappear when the underlying block is no longer solid.
+  simulation sees the chunk) can cause rare false positives; boxes disappear
+  as soon as the position becomes exposed to air.
 
 ## Credits
 

@@ -9,6 +9,13 @@ base {
     archivesName = project.archives_base_name
 }
 
+// Name every archive with the mod version and the Minecraft version it
+// targets, e.g. oresim-by-gumark-1.1.0-mc26.3.jar
+
+tasks.withType(AbstractArchiveTask).configureEach {
+    archiveVersion = "${project.mod_version}-mc${project.minecraft_version}"
+}
+
 repositories {
     mavenCentral()
 }

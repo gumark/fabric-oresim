@@ -1,0 +1,53 @@
+[h2]Summary (for the "Summary" field)[/h2]
+
+Seed-based ore xray for Fabric: predicts where vanilla ore generation placed ores from the world seed and renders them through walls — even where anti-xray hides them.
+
+[h2]Description[/h2]
+
+[b]OreSim by gumark[/b] predicts where ores generated from the world seed and draws them as colored boxes through walls. It is not a texture-pack xray: it re-simulates Minecraft's own ore decoration from the seed, so it shows the real generated positions — including where server-side anti-xray has replaced the blocks with fake stone or air.
+
+[h2]Features[/h2]
+
+[list]
+[*][b]Seed-based prediction[/b] — mirrors vanilla ore decoration exactly (count, rarity, height range, vein shape, air-exposure rules) using the vanilla placed-feature data for the current dimension, so the boxes match what the game actually generated.
+[*][b]Works against anti-xray[/b] — rendering is purely seed-driven and never consults the client's world data, so fake blocks can neither suppress nor fake a box.
+[*][b]Ten ore types[/b] — Coal, Iron, Gold, Redstone, Diamond, Lapis, Copper, Emerald, Nether Quartz, and Ancient Debris — each with its own on/off toggle and color.
+[*][b]Toggle overlay[/b] — press [b]X[/b] (rebindable in Controls) to turn the overlay on and off.
+[*][b]Config GUI[/b] — [b]/oresim[/b] opens a screen with a toggle per ore type.
+[*][b]Lightweight[/b] — simulation is limited to a 5-chunk radius around the player and cached per chunk, with caches dropped as chunks unload.
+[/list]
+
+[h2]Usage[/h2]
+
+[list]
+[*][b]Singleplayer:[/b] the seed is detected automatically — just press [b]X[/b].
+[*][b]Multiplayer:[/b] run [b]/setoresimseed <seed>[/b] once per world (you must know the seed), then press [b]X[/b]. Numeric text is used as a literal seed, any other text is hashed, exactly like typing a word into the world creation screen.
+[/list]
+
+[h2]Commands[/h2]
+
+[list]
+[*][b]/setoresimseed <seed>[/b] — sets the world seed used for the simulation.
+[*][b]/oresim[/b] — opens the per-ore toggle GUI.
+[/list]
+
+[h2]Requirements[/h2]
+
+[list]
+[*]Minecraft 26.3
+[*]Fabric Loader 0.19+
+[*]Fabric API for 26.3
+[/list]
+
+[h2]Notes[/h2]
+
+[list]
+[*]Client-side only. Knowing the seed on servers where it is not public may not be allowed — check the server rules before using it.
+[*]Boxes are drawn from the seed only: they remain even after the ore has been mined out.
+[/list]
+
+[h2]Credits & License[/h2]
+
+Based on the OreSim module of [url=https://github.com/AntiCope/meteor-rejects]meteor-rejects[/url], ported to standalone Fabric for Minecraft 26.3 by gumark. No Meteor Client required.
+
+GPL-3.0-only — this is a derivative work of meteor-rejects, which is also GPL-3.0.

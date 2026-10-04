@@ -13,7 +13,6 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
@@ -25,6 +24,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -47,10 +47,13 @@ public class OreSim {
 
     private final Minecraft mc = Minecraft.getInstance();
     private final Map<Long, Map<Ore, Set<BlockPos>>> chunkRenderers = new ConcurrentHashMap<>();
+    private static final Map<OreType, GizmoStyle> STYLES = new EnumMap<>(OreType.class);
 
     private long worldSeed;
     private Map<ResourceKey<Biome>, List<Ore>> oreConfig;
+    private List<Ore> dimensionOres = List.of();
     private boolean active;
+    private int lastPlayerChunkX, lastPlayerChunkZ;
 
     private ClientLevel lastLevel;
     private LocalPlayer lastPlayer;
@@ -99,14 +102,31 @@ public class OreSim {
             lastLevel = mc.level;
             lastPlayer = mc.player;
             if (active) reload();
+            return;
+        }
+        if (!active || oreConfig == null || mc.player == null) return;
+        ChunkPos pos = mc.player.chunkPosition();
+        if (pos.x() != lastPlayerChunkX || pos.z() != lastPlayerChunkZ) {
+            lastPlayerChunkX = pos.x();
+            lastPlayerChunkZ = pos.z();
+            sweepLoadedChunks();
         }
     }
 
     /** Called for every chunk that finishes loading on the client. */
     public void onChunkLoad(LevelChunk chunk) {
-        if (active && oreConfig != null) {
-            doMathOnChunk(chunk);
-        }
+        if (!active || oreConfig == null || mc.player == null) return;
+        // Only chunks we actually render are simulated, so chunks streaming in
+        // at the edge of the view distance cost nothing.
+        ChunkPos center = mc.player.chunkPosition();
+        ChunkPos pos = chunk.getPos();
+        if (Math.abs(pos.x() - center.x()) + Math.abs(pos.z() - center.z()) > CHUNK_RANGE) return;
+        doMathOnChunk(chunk);
+    }
+
+    /** Called when a chunk unloads; drops its cached simulation. */
+    public void onChunkUnload(LevelChunk chunk) {
+        chunkRenderers.remove(chunk.getPos().pack());
     }
 
     private void reload() {
@@ -116,20 +136,39 @@ public class OreSim {
 
         worldSeed = seed;
         oreConfig = Ore.getRegistry(mc.level.dimension());
+        dimensionOres = oreConfig.values().stream().flatMap(List::stream).distinct().collect(Collectors.toList());
 
-        for (int range = 0; range <= CHUNK_RANGE; range++) {
-            for (int x = -range; x <= range; x++) {
-                loadChunk(x, CHUNK_RANGE - range);
-                if (range != 0) loadChunk(x, -(CHUNK_RANGE - range));
+        if (mc.player != null) {
+            ChunkPos center = mc.player.chunkPosition();
+            lastPlayerChunkX = center.x();
+            lastPlayerChunkZ = center.z();
+        }
+        sweepLoadedChunks();
+    }
+
+    /** Simulates every loaded chunk in range that has not been simulated yet. */
+    private void sweepLoadedChunks() {
+        if (mc.player == null || mc.level == null) return;
+        ChunkPos center = mc.player.chunkPosition();
+        forEachChunkInRange(center.x(), center.z(), (cx, cz) -> {
+            LevelChunk chunk = mc.level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
+            if (chunk != null) doMathOnChunk(chunk);
+        });
+    }
+
+    /** The diamond of chunks the overlay covers: {@code |dx| + |dz| <= CHUNK_RANGE}. */
+    private static void forEachChunkInRange(int centerX, int centerZ, ChunkConsumer consumer) {
+        for (int dz = -CHUNK_RANGE; dz <= CHUNK_RANGE; dz++) {
+            int width = CHUNK_RANGE - Math.abs(dz);
+            for (int dx = -width; dx <= width; dx++) {
+                consumer.accept(centerX + dx, centerZ + dz);
             }
         }
     }
 
-    private void loadChunk(int offsetX, int offsetZ) {
-        if (mc.player == null) return;
-        ChunkPos center = mc.player.chunkPosition();
-        LevelChunk chunk = mc.level.getChunkSource().getChunk(center.x() + offsetX, center.z() + offsetZ, ChunkStatus.FULL, false);
-        if (chunk != null) doMathOnChunk(chunk);
+    @FunctionalInterface
+    private interface ChunkConsumer {
+        void accept(int x, int z);
     }
 
     private void doMathOnChunk(ChunkAccess chunk) {
@@ -138,26 +177,16 @@ public class OreSim {
         ClientLevel world = mc.level;
         if (world == null || oreConfig == null || chunkRenderers.containsKey(chunkKey)) return;
 
-        // Collect every biome present in this chunk and its neighbours so the
-        // correct ore set can be selected.
-        Set<ResourceKey<Biome>> biomes = new HashSet<>();
-        ChunkPos.rangeClosed(chunkPos, 1).forEach(neighborPos -> {
-            ChunkAccess neighbor = world.getChunkSource().getChunk(neighborPos.x(), neighborPos.z(), ChunkStatus.BIOMES, false);
-            if (neighbor == null) return;
-            for (LevelChunkSection section : neighbor.getSections()) {
-                section.getBiomes().getAll(entry -> entry.unwrapKey().ifPresent(biomes::add));
-            }
-        });
-
-        Set<Ore> oreSet = biomes.stream().flatMap(b -> getDefaultOres(b).stream()).collect(Collectors.toSet());
-
         int chunkX = chunkPos.x() << 4;
         int chunkZ = chunkPos.z() << 4;
         WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(0L));
         long populationSeed = random.setDecorationSeed(worldSeed, chunkX, chunkZ);
 
         HashMap<Ore, Set<BlockPos>> h = new HashMap<>();
-        for (Ore ore : oreSet) {
+        // Every ore of this dimension is attempted; the biome check below
+        // filters each candidate position exactly, so scanning the full biome
+        // palettes of nine chunks up front is unnecessary.
+        for (Ore ore : dimensionOres) {
             HashSet<BlockPos> ores = new HashSet<>();
             random.setFeatureSeed(populationSeed, ore.index, ore.step);
 
@@ -223,7 +252,7 @@ public class OreSim {
         for (Map.Entry<Ore, Set<BlockPos>> oreRenders : chunk.entrySet()) {
             Ore ore = oreRenders.getKey();
             if (!OverlayToggles.isEnabled(ore.type)) continue;
-            GizmoStyle style = GizmoStyle.stroke(ore.type.color);
+            GizmoStyle style = STYLES.computeIfAbsent(ore.type, t -> GizmoStyle.stroke(t.color));
             // Purely seed-driven rendering: every simulated position is drawn
             // whether or not the player can already see it, and the client
             // world is never consulted — so anti-xray fake blocks can neither

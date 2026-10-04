@@ -35,6 +35,7 @@ public class OreSimClient implements ClientModInitializer {
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> onTick());
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> oreSim.onChunkLoad(chunk));
+        ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> oreSim.onChunkUnload(chunk));
         LevelRenderEvents.BEFORE_GIZMOS.register(context -> oreSim.render());
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {

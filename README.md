@@ -46,7 +46,8 @@ Requires JDK 25.
 gradle build        # or ./gradlew build after generating the wrapper
 ```
 
-The mod jar is written to `build/libs/oresim-by-gumark-<version>.jar`.
+The mod jar is written to
+`build/libs/oresim-by-gumark-<version>-mc<minecraft-version>.jar`.
 
 ## Notes
 

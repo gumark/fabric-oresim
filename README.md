@@ -49,6 +49,14 @@ gradle build        # or ./gradlew build after generating the wrapper
 The mod jar is written to
 `build/libs/oresim-by-gumark-<version>-mc<minecraft-version>.jar`.
 
+To build for another Minecraft version of the same API generation, override the
+target versions (use the matching Fabric API build):
+
+```bash
+gradle build -Pmc=26.2 -Pfapi=0.161.0+26.2
+gradle build -Pmc=26.1.2 -Pfapi=0.155.3+26.1.2
+```
+
 ## Notes
 
 - Rendering uses the vanilla gizmo system and is always drawn on top, so ores

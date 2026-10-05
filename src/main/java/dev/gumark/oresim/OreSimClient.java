@@ -2,6 +2,7 @@ package dev.gumark.oresim;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.blaze3d.platform.InputConstants;
+import dev.gumark.oresim.compat.Compat;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
@@ -30,7 +31,7 @@ public class OreSimClient implements ClientModInitializer {
     public void onInitializeClient() {
         KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath(MOD_ID, "main"));
         toggleKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
-            "key.oresim.toggle", InputConstants.Type.KEYBOARD, InputConstants.KEY_X, category
+            "key.oresim.toggle", Compat.keyboardType(), InputConstants.KEY_X, category
         ));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> onTick());

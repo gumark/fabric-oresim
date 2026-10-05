@@ -9,6 +9,12 @@ def mcVersion = (findProperty('mc') ?: project.minecraft_version).toString()
 def fapiVersion = (findProperty('fapi') ?: project.fabric_api_version).toString()
 def javaRelease = (findProperty('jrelease') ?: '25').toString()
 
+// Sources and resources that differ between Minecraft API generations live in
+// overlay directories: src/mc263 for 26.3, src/mc262 for 26.1/26.2.
+def flavor = mcVersion == '26.3' ? 'mc263' : 'mc262'
+sourceSets.main.java.srcDir("src/${flavor}/java")
+sourceSets.main.resources.srcDir("src/${flavor}/resources")
+
 version = project.mod_version
 group = project.maven_group
 

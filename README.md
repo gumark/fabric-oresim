@@ -1,6 +1,6 @@
 # OreSim by gumark
 
-A standalone Fabric mod for **Minecraft 26.3** that predicts where ores generated
+A standalone Fabric mod for **Minecraft 26.x** (26.1.2 – 26.3) that predicts where ores generated
 from the world seed and renders them as colored boxes through walls — no xray
 resource pack, no Meteor Client required.
 
@@ -32,11 +32,14 @@ the current dimension, so the positions match what the game actually generated.
 
 ## Requirements
 
-- Minecraft 26.3
+- Minecraft 26.1.2, 26.2, or 26.3 — use the jar matching your game version
+  (every jar name ends in `-mc<minecraft-version>`)
 - [Fabric Loader](https://fabricmc.net/use/) 0.19+
-- [Fabric API](https://modrinth.com/mod/fabric-api) for 26.3
+- [Fabric API](https://modrinth.com/mod/fabric-api) for your Minecraft version
 
-Install the built jar in your `mods` folder alongside Fabric API.
+Install the built jar in your `mods` folder alongside Fabric API. Minecraft
+1.21.11 and older use a different rendering/worldgen API and are not supported
+yet.
 
 ## Building
 

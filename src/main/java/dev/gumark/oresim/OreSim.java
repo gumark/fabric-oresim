@@ -16,7 +16,6 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
-import net.minecraft.world.level.levelgen.feature.BlockReplacement;
 import net.minecraft.world.level.levelgen.heightproviders.HeightProvider;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
@@ -405,8 +404,8 @@ public class OreSim {
      */
     private boolean canPlaceOre(ClientLevel world, RandomSource random, BlockPos pos, Ore ore) {
         BlockState state = world.getBlockState(pos);
-        for (BlockReplacement target : ore.targets) {
-            if (target.target().test(state, pos, random) || state.equals(target.state())) {
+        for (Target target : ore.targets) {
+            if (target.test().test(state, pos, random) || state.equals(target.state())) {
                 return shouldPlace(world, random, pos, ore.discardOnAirChance);
             }
         }

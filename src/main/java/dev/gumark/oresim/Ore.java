@@ -5,7 +5,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.data.registries.VanillaRegistries;
+import dev.gumark.oresim.compat.Compat;
 import net.minecraft.data.worldgen.placement.OrePlacements;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.valueproviders.ConstantInt;
@@ -17,10 +17,6 @@ import net.minecraft.world.level.biome.FeatureSorter;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.WorldDimensions;
 import net.minecraft.world.level.levelgen.WorldGenerationContext;
-import net.minecraft.world.level.levelgen.feature.AbstractOreFeature;
-import net.minecraft.world.level.levelgen.feature.BlockReplacement;
-import net.minecraft.world.level.levelgen.feature.Feature;
-import net.minecraft.world.level.levelgen.feature.ScatteredOreFeature;
 import net.minecraft.world.level.levelgen.heightproviders.HeightProvider;
 import net.minecraft.world.level.levelgen.placement.CountPlacement;
 import net.minecraft.world.level.levelgen.placement.HeightRangePlacement;
@@ -50,7 +46,7 @@ public class Ore {
     public int size;
     public OreType type;
     public boolean scattered;
-    public List<BlockReplacement> targets;
+    public List<Target> targets;
 
     private Ore(PlacedFeature feature, int step, int index, OreType type) {
         this.step = step;
@@ -63,26 +59,19 @@ public class Ore {
 
         for (PlacementModifier modifier : feature.placement()) {
             if (modifier instanceof CountPlacement countPlacement) {
-                this.count = countPlacement.count();
+                this.count = Compat.countOf(countPlacement);
             } else if (modifier instanceof HeightRangePlacement heightRangePlacement) {
-                this.heightProvider = heightRangePlacement.height();
+                this.heightProvider = Compat.heightOf(heightRangePlacement);
             } else if (modifier instanceof RarityFilter rarityFilter) {
-                this.rarity = rarityFilter.chance();
+                this.rarity = Compat.chanceOf(rarityFilter);
             }
         }
 
-        Feature oreFeature = feature.feature().value();
-        if (oreFeature instanceof AbstractOreFeature abstractOreFeature) {
-            this.discardOnAirChance = abstractOreFeature.discardChanceOnAirExposure();
-            this.size = abstractOreFeature.size();
-            this.targets = abstractOreFeature.targetStates();
-        } else {
-            throw new IllegalStateException("config for " + feature + " is not an ore feature");
-        }
-
-        if (oreFeature instanceof ScatteredOreFeature) {
-            this.scattered = true;
-        }
+        Compat.OreData oreData = Compat.oreData(feature);
+        this.discardOnAirChance = oreData.discardOnAirChance();
+        this.size = oreData.size();
+        this.targets = oreData.targets();
+        this.scattered = oreData.scattered();
     }
 
     private static void registerOre(
@@ -100,7 +89,7 @@ public class Ore {
 
     /** Builds the biome &rarr; ores map for the given dimension from vanilla's placed features. */
     public static Map<ResourceKey<Biome>, List<Ore>> getRegistry(ResourceKey<Level> dimension) {
-        HolderLookup.Provider registry = VanillaRegistries.createWorldLookup();
+        HolderLookup.Provider registry = Compat.worldLookup();
         HolderLookup.RegistryLookup<PlacedFeature> features = registry.lookupOrThrow(Registries.PLACED_FEATURE);
         WorldPreset worldPreset = registry.lookupOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.NORMAL).value();
         WorldDimensions dimensions = worldPreset.createWorldDimensions();

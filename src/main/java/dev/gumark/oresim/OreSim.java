@@ -22,8 +22,8 @@ import net.minecraft.gizmos.Gizmos;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -45,11 +45,20 @@ public class OreSim {
     public static final int CHUNK_RANGE = 5;
 
     private final Minecraft mc = Minecraft.getInstance();
-    private final Map<Long, Map<Ore, Set<BlockPos>>> chunkRenderers = new ConcurrentHashMap<>();
-    private static final Map<OreType, GizmoStyle> STYLES = new EnumMap<>(OreType.class);
+    private final Map<Long, RenderChunk> chunkRenderers = new ConcurrentHashMap<>();
+    /** Pre-built stroke style per {@link OreType#ordinal()}; render never allocates a style. */
+    private static final GizmoStyle[] STYLES = new GizmoStyle[OreType.values().length];
+
+    static {
+        for (OreType type : OreType.values()) {
+            STYLES[type.ordinal()] = GizmoStyle.stroke(type.color);
+        }
+    }
 
     private long worldSeed;
     private Map<ResourceKey<Biome>, List<Ore>> oreConfig;
+    /** Ore list used for chunks inside biomes that carry no specific ore list. */
+    private List<Ore> biomeFallback = List.of();
     private List<Ore> dimensionOres = List.of();
     private boolean active;
     private int lastPlayerChunkX, lastPlayerChunkZ;
@@ -88,6 +97,7 @@ public class OreSim {
     public void clear() {
         chunkRenderers.clear();
         oreConfig = null;
+        biomeFallback = List.of();
     }
 
     /** Called when the seed changes while the simulation may be running. */
@@ -136,6 +146,7 @@ public class OreSim {
         worldSeed = seed;
         oreConfig = Ore.getRegistry(mc.level.dimension());
         dimensionOres = oreConfig.values().stream().flatMap(List::stream).distinct().collect(Collectors.toList());
+        biomeFallback = dimensionOres;
 
         if (mc.player != null) {
             ChunkPos center = mc.player.chunkPosition();
@@ -170,6 +181,59 @@ public class OreSim {
         void accept(int x, int z);
     }
 
+    /**
+     * Everything one rendered chunk needs, pre-computed at simulation time so
+     * the per-frame cost is a flat array walk with no map lookups, no toggle
+     * checks outside the type loop, and no style allocation.
+     */
+    private static final class RenderChunk {
+        /** Per {@link OreType#ordinal()}: packed positions, {@code null} when the chunk has none of that type. */
+        private final long[][] positionsByType;
+        /** Total number of boxes this chunk renders, for the cheap early-out. */
+        private final int boxCount;
+
+        RenderChunk(Map<Ore, Set<BlockPos>> ores) {
+            // Deduplicate across placements of the same ore type (e.g. the
+            // three iron placements) so overlapping veins don't draw twice.
+            HashMap<OreType, PackedPositions> builders = new HashMap<>();
+            for (Map.Entry<Ore, Set<BlockPos>> entry : ores.entrySet()) {
+                PackedPositions list = builders.computeIfAbsent(entry.getKey().type, t -> new PackedPositions());
+                for (BlockPos pos : entry.getValue()) {
+                    list.add(pos.asLong());
+                }
+            }
+            long[][] byType = new long[STYLES.length][];
+            int boxes = 0;
+            for (Map.Entry<OreType, PackedPositions> entry : builders.entrySet()) {
+                long[] positions = entry.getValue().toArray();
+                byType[entry.getKey().ordinal()] = positions;
+                boxes += positions.length;
+            }
+            this.positionsByType = byType;
+            this.boxCount = boxes;
+        }
+    }
+
+    /** Tiny growable long list with a linear-scan "already present" check. */
+    private static final class PackedPositions {
+        private long[] values = new long[32];
+        private int size;
+
+        void add(long value) {
+            for (int i = 0; i < size; i++) {
+                if (values[i] == value) return;
+            }
+            if (size == values.length) {
+                values = Arrays.copyOf(values, size * 2);
+            }
+            values[size++] = value;
+        }
+
+        long[] toArray() {
+            return size == values.length ? values : Arrays.copyOf(values, size);
+        }
+    }
+
     private void doMathOnChunk(ChunkAccess chunk) {
         var chunkPos = chunk.getPos();
         long chunkKey = chunkPos.pack();
@@ -182,6 +246,7 @@ public class OreSim {
         long populationSeed = random.setDecorationSeed(worldSeed, chunkX, chunkZ);
 
         HashMap<Ore, Set<BlockPos>> h = new HashMap<>();
+        // (kept as a per-ore set during simulation; render-time grouping happens once below)
         // Every ore of this dimension is attempted; the biome check below
         // filters each candidate position exactly, so scanning the full biome
         // palettes of nine chunks up front is unnecessary.
@@ -214,14 +279,17 @@ public class OreSim {
                 h.put(ore, ores);
             }
         }
-        chunkRenderers.put(chunkKey, h);
+        // Pre-bucket the simulated positions by ore type once, so each frame
+        // only walks flat position arrays for the enabled types.
+        chunkRenderers.put(chunkKey, new RenderChunk(h));
     }
 
     private List<Ore> getDefaultOres(ResourceKey<Biome> biomeRegistryKey) {
-        if (oreConfig.containsKey(biomeRegistryKey)) {
-            return oreConfig.get(biomeRegistryKey);
-        }
-        return oreConfig.values().stream().findFirst().orElse(List.of());
+        List<Ore> ores = oreConfig.get(biomeRegistryKey);
+        // This fallback is hit for every ore placement attempt in unspecified
+        // biomes, so the "first biome's list" is cached instead of re-streamed
+        // on every call.
+        return ores != null ? ores : biomeFallback;
     }
 
     // ====================================
@@ -232,32 +300,28 @@ public class OreSim {
     public void render() {
         if (!active || mc.player == null || mc.level == null || oreConfig == null) return;
 
-        int chunkX = mc.player.chunkPosition().x();
-        int chunkZ = mc.player.chunkPosition().z();
-        for (int range = 0; range <= CHUNK_RANGE; range++) {
-            for (int x = -range + chunkX; x <= range + chunkX; x++) {
-                renderChunk(x, chunkZ + range - CHUNK_RANGE);
-            }
-            for (int x = -range + 1 + chunkX; x < range + chunkX; x++) {
-                renderChunk(x, chunkZ - range + CHUNK_RANGE + 1);
-            }
-        }
+        // One toggle snapshot per frame instead of an EnumSet lookup per
+        // ore group; toggles change via the GUI, never between frames.
+        boolean[] enabled = OverlayToggles.snapshot();
+        ChunkPos center = mc.player.chunkPosition();
+        forEachChunkInRange(center.x(), center.z(), (x, z) -> renderChunk(x, z, enabled));
     }
 
-    private void renderChunk(int x, int z) {
-        Map<Ore, Set<BlockPos>> chunk = chunkRenderers.get(ChunkPos.pack(x, z));
-        if (chunk == null) return;
+    private void renderChunk(int x, int z, boolean[] enabled) {
+        RenderChunk chunk = chunkRenderers.get(ChunkPos.pack(x, z));
+        if (chunk == null || chunk.boxCount == 0) return;
 
-        for (Map.Entry<Ore, Set<BlockPos>> oreRenders : chunk.entrySet()) {
-            Ore ore = oreRenders.getKey();
-            if (!OverlayToggles.isEnabled(ore.type)) continue;
-            GizmoStyle style = STYLES.computeIfAbsent(ore.type, t -> GizmoStyle.stroke(t.color));
+        long[][] positionsByType = chunk.positionsByType;
+        for (int typeIndex = 0; typeIndex < positionsByType.length; typeIndex++) {
+            long[] positions = positionsByType[typeIndex];
+            if (positions == null || !enabled[typeIndex]) continue;
+            GizmoStyle style = STYLES[typeIndex];
             // Purely seed-driven rendering: every simulated position is drawn
             // whether or not the player can already see it, and the client
             // world is never consulted — so anti-xray fake blocks can neither
             // suppress nor fake a box.
-            for (BlockPos pos : oreRenders.getValue()) {
-                Gizmos.cuboid(pos, style).setAlwaysOnTop();
+            for (long packed : positions) {
+                Gizmos.cuboid(BlockPos.of(packed), style).setAlwaysOnTop();
             }
         }
     }

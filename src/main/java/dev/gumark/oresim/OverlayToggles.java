@@ -9,6 +9,16 @@ public final class OverlayToggles {
     private OverlayToggles() {
     }
 
+    /** Per-frame render state: one boolean per {@link OreType#ordinal()}, indexed directly in the render loop. */
+    public static boolean[] snapshot() {
+        OreType[] types = OreType.values();
+        boolean[] enabled = new boolean[types.length];
+        for (OreType type : types) {
+            enabled[type.ordinal()] = !DISABLED.contains(type);
+        }
+        return enabled;
+    }
+
     public static boolean isEnabled(OreType type) {
         return !DISABLED.contains(type);
     }

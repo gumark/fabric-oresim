@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -39,6 +40,21 @@ public class OreSimClient implements ClientModInitializer {
         ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> oreSim.onChunkUnload(chunk));
         LevelRenderEvents.BEFORE_GIZMOS.register(context -> oreSim.render());
 
+        // Seeds set with /setoresimseed are remembered per server address, so
+        // rejoining the same server restores them without running the command
+        // again (SeedStore resolves the seed lazily from ServerSeedMemory).
+        // The seed is persisted here on disconnect and dropped, so it can
+        // never carry over to a different server. Singleplayer reads the real
+        // seed from the integrated server and is unaffected.
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> SeedStore.rememberCurrentServerSeed());
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
+            Long remembered = SeedStore.restoredSeedOrNull();
+            if (remembered != null) {
+                client.player.sendSystemMessage(Component.literal(
+                    "OreSim: using remembered seed " + remembered + " for this server (change with /setoresimseed)"));
+            }
+        });
+
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
             dispatcher.register(ClientCommands.literal("oresim").executes(context -> {
                 // Opening the screen from inside the chat submit path would be
@@ -55,8 +71,14 @@ public class OreSimClient implements ClientModInitializer {
                         String input = StringArgumentType.getString(context, "seed");
                         long seed = SeedStore.parseSeed(input);
                         SeedStore.setSeed(seed);
-                        oreSim.onSeedChanged();
-                        context.getSource().sendFeedback(Component.literal("OreSim seed set to: " + seed));
+                        String address = SeedStore.currentServerAddress();
+                        if (address != null) {
+                            context.getSource().sendFeedback(Component.literal(
+                                "OreSim seed set to: " + seed + " (will be remembered for " + address + ")"));
+                        } else {
+                            context.getSource().sendFeedback(Component.literal(
+                                "OreSim seed set to: " + seed + " (read from singleplayer world)"));
+                        }
                         return 1;
                     }))
             );

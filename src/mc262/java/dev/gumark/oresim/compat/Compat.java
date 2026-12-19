@@ -35,7 +35,10 @@ public final class Compat {
 
     public static OreData oreData(PlacedFeature feature) {
         var configured = feature.feature().value();
-        if (configured.feature() instanceof OreFeature
+        var oreFeature = configured.feature();
+        // In 26.1/26.2 ScatteredOreFeature does not extend OreFeature; ancient
+        // debris uses it, so accepting only OreFeature makes every reload throw.
+        if ((oreFeature instanceof OreFeature || oreFeature instanceof ScatteredOreFeature)
             && configured.config() instanceof OreConfiguration config) {
             List<Target> targets = new ArrayList<>();
             for (OreConfiguration.TargetBlockState target : config.targetStates) {
@@ -45,7 +48,7 @@ public final class Compat {
                 config.discardChanceOnAirExposure,
                 config.size,
                 targets,
-                configured.feature() instanceof ScatteredOreFeature
+                oreFeature instanceof ScatteredOreFeature
             );
         }
         throw new IllegalStateException("config for " + feature + " is not an ore feature");

@@ -6,7 +6,9 @@
     "CountPlacementModifierAccessor",
     "HeightRangePlacementModifierAccessor",
     "RarityFilterPlacementModifierAccessor",
-    "HeightContextMixin"
+    "HeightContextMixin",
+    "RenderPipelinesMixin",
+    "RenderTypeInvoker"
   ],
   "injectors": {
     "defaultRequire": 1

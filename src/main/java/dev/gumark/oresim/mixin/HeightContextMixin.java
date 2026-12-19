@@ -23,9 +23,4 @@ public abstract class HeightContextMixin {
     private int oresim$genDepth(ChunkGenerator instance) {
         return instance == null ? 100000000 : instance.getGenDepth();
     }
-
-    @Redirect(method = "<init>", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/chunk/ChunkGenerator;getSeaLevel()I"))
-    private int oresim$seaLevel(ChunkGenerator instance) {
-        return instance == null ? 0 : instance.getSeaLevel();
-    }
 }

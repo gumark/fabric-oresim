@@ -1,5 +1,6 @@
 package dev.gumark.oresim;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.gumark.oresim.compat.Compat;
@@ -36,9 +37,9 @@ public class OreSimClient implements ClientModInitializer {
         ));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> onTick());
-        ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> oreSim.onChunkLoad(chunk));
-        ClientChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> oreSim.onChunkUnload(chunk));
-        LevelRenderEvents.BEFORE_GIZMOS.register(context -> oreSim.render());
+        ClientChunkEvents.CHUNK_LOAD.register(oreSim::onChunkLoad);
+        ClientChunkEvents.CHUNK_UNLOAD.register(oreSim::onChunkUnload);
+        LevelRenderEvents.BEFORE_GIZMOS.register(oreSim::render);
 
         // Seeds set with /setoresimseed are remembered per server address, so
         // rejoining the same server restores them without running the command
@@ -65,12 +66,24 @@ public class OreSimClient implements ClientModInitializer {
                 return 1;
             }));
 
+            dispatcher.register(ClientCommands.literal("oresimrange")
+                .then(ClientCommands.argument("chunks", IntegerArgumentType.integer(1, 16))
+                    .executes(context -> {
+                        int chunks = IntegerArgumentType.getInteger(context, "chunks");
+                        oreSim.setChunkRange(chunks);
+                        context.getSource().sendFeedback(Component.literal(
+                            "OreSim range set to: " + oreSim.chunkRange() + " chunks"));
+                        return 1;
+                    }))
+            );
+
             dispatcher.register(ClientCommands.literal("setoresimseed")
                 .then(ClientCommands.argument("seed", StringArgumentType.greedyString())
                     .executes(context -> {
                         String input = StringArgumentType.getString(context, "seed");
                         long seed = SeedStore.parseSeed(input);
                         SeedStore.setSeed(seed);
+                        oreSim.onSeedChanged();
                         String address = SeedStore.currentServerAddress();
                         if (address != null) {
                             context.getSource().sendFeedback(Component.literal(

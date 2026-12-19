@@ -1,27 +1,31 @@
 package dev.gumark.oresim;
 
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.gumark.oresim.render.OverlayRenderType;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
-import net.minecraft.world.level.levelgen.heightproviders.HeightProvider;
-import net.minecraft.gizmos.GizmoStyle;
-import net.minecraft.gizmos.Gizmos;
-import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
-import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.HashMap;
@@ -30,7 +34,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
 
 /**
  * Simulates vanilla ore decoration per chunk from the world seed and stores the
@@ -41,17 +44,42 @@ import java.util.stream.Collectors;
  * to standalone Fabric on Minecraft 26.3.
  */
 public class OreSim {
-    /** How many chunks around the player are simulated and rendered. */
+    /** Default number of chunks around the player that are simulated and rendered. */
     public static final int CHUNK_RANGE = 5;
+
+    private static final int MIN_CHUNK_RANGE = 1;
+    private static final int MAX_CHUNK_RANGE = 16;
+
+    /** Chunks simulated per client tick; keeps a join/respawn from freezing the game. */
+    private static final int SWEEP_CHUNKS_PER_TICK = 3;
+
+    /** Line thickness of the box edges, matching vanilla's default gizmo stroke width. */
+    private static final float LINE_WIDTH = 2.5F;
 
     private final Minecraft mc = Minecraft.getInstance();
     private final Map<Long, RenderChunk> chunkRenderers = new ConcurrentHashMap<>();
-    /** Pre-built stroke style per {@link OreType#ordinal()}; render never allocates a style. */
-    private static final GizmoStyle[] STYLES = new GizmoStyle[OreType.values().length];
+    private final ArrayDeque<ChunkPos> pendingChunks = new ArrayDeque<>();
+    private final Set<Long> queuedChunks = new HashSet<>();
+    /** Reused per chunk so simulation does not allocate a set/map per ore or vein. */
+    private final PackedPositions[] scratchPositions = new PackedPositions[OreType.values().length];
+    private final Map<Long, ResourceKey<Biome>> biomeCache = new HashMap<>();
+    private final BitSet veinBits = new BitSet();
+    private double[] veinData = new double[64];
+    private final BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
+    /** Pre-built color per {@link OreType#ordinal()}; render never looks an enum up. */
+    private static final int[] COLORS = new int[OreType.values().length];
+    /** The biome -&gt; ore registry is seed-independent, so build it once per dimension. */
+    private static final Map<ResourceKey<Level>, CachedOres> REGISTRIES = new ConcurrentHashMap<>();
 
     static {
         for (OreType type : OreType.values()) {
-            STYLES[type.ordinal()] = GizmoStyle.stroke(type.color);
+            COLORS[type.ordinal()] = type.color;
+        }
+    }
+
+    public OreSim() {
+        for (int i = 0; i < scratchPositions.length; i++) {
+            scratchPositions[i] = new PackedPositions();
         }
     }
 
@@ -61,10 +89,11 @@ public class OreSim {
     private List<Ore> biomeFallback = List.of();
     private List<Ore> dimensionOres = List.of();
     private boolean active;
+    private int chunkRange = CHUNK_RANGE;
     private int lastPlayerChunkX, lastPlayerChunkZ;
 
     private ClientLevel lastLevel;
-    private LocalPlayer lastPlayer;
+    private ResourceKey<Level> lastDimension;
 
     public boolean isActive() {
         return active;
@@ -96,7 +125,10 @@ public class OreSim {
     /** Clears all simulated data. */
     public void clear() {
         chunkRenderers.clear();
+        pendingChunks.clear();
+        queuedChunks.clear();
         oreConfig = null;
+        dimensionOres = List.of();
         biomeFallback = List.of();
     }
 
@@ -105,47 +137,138 @@ public class OreSim {
         if (active) reload();
     }
 
-    /** Detects world changes (dimension switch, respawn) and reloads the simulation. */
+    /** Changes the simulation/rendering radius; already-simulated chunks are kept. */
+    public void setChunkRange(int range) {
+        int clamped = Math.max(MIN_CHUNK_RANGE, Math.min(MAX_CHUNK_RANGE, range));
+        if (clamped == chunkRange) return;
+        chunkRange = clamped;
+        if (active && oreConfig != null && mc.player != null) {
+            pendingChunks.clear();
+            queuedChunks.clear();
+            enqueueLoadedChunks();
+        }
+    }
+
+    public int chunkRange() {
+        return chunkRange;
+    }
+
+    /**
+     * Detects dimension changes and joins. A respawn (a new player entity in the
+     * same dimension with the same seed) deliberately does not reload: the
+     * simulated positions are seed-based and still valid.
+     */
     public void tick() {
-        if (mc.level != lastLevel || mc.player != lastPlayer) {
+        if (mc.level != lastLevel) {
             lastLevel = mc.level;
-            lastPlayer = mc.player;
-            if (active) reload();
+            if (mc.level == null) return;
+
+            ResourceKey<Level> dimension = mc.level.dimension();
+            Long seed = SeedStore.getSeed();
+            boolean needsReload = active && (oreConfig == null || !dimension.equals(lastDimension)
+                || seed == null || seed.longValue() != worldSeed);
+            lastDimension = dimension;
+            if (needsReload) {
+                reload();
+                return;
+            }
+        }
+
+        if (!active || mc.level == null) return;
+        if (!mc.level.dimension().equals(lastDimension)) {
+            reload();
             return;
         }
-        if (!active || oreConfig == null || mc.player == null) return;
+        if (oreConfig == null || mc.player == null) return;
+
         ChunkPos pos = mc.player.chunkPosition();
         if (pos.x() != lastPlayerChunkX || pos.z() != lastPlayerChunkZ) {
             lastPlayerChunkX = pos.x();
             lastPlayerChunkZ = pos.z();
-            sweepLoadedChunks();
+            pendingChunks.clear();
+            queuedChunks.clear();
+            enqueueLoadedChunks();
         }
+        processPendingChunks();
     }
 
     /** Called for every chunk that finishes loading on the client. */
-    public void onChunkLoad(LevelChunk chunk) {
+    public void onChunkLoad(Level level, LevelChunk chunk) {
+        // Old levels can still deliver load/unload events while a respawn or
+        // dimension change is settling. Ignore them: chunk positions are only
+        // unique within one level, and the current level's cache must not be
+        // overwritten or evicted by another level's events.
+        if (level != mc.level) return;
         if (!active || oreConfig == null || mc.player == null) return;
         // Only chunks we actually render are simulated, so chunks streaming in
         // at the edge of the view distance cost nothing.
         ChunkPos center = mc.player.chunkPosition();
         ChunkPos pos = chunk.getPos();
-        if (Math.abs(pos.x() - center.x()) + Math.abs(pos.z() - center.z()) > CHUNK_RANGE) return;
-        doMathOnChunk(chunk);
+        if (Math.abs(pos.x() - center.x()) + Math.abs(pos.z() - center.z()) > chunkRange) return;
+        enqueue(pos);
     }
 
     /** Called when a chunk unloads; drops its cached simulation. */
-    public void onChunkUnload(LevelChunk chunk) {
-        chunkRenderers.remove(chunk.getPos().pack());
+    public void onChunkUnload(Level level, LevelChunk chunk) {
+        if (level != mc.level) return;
+        long key = chunk.getPos().pack();
+        chunkRenderers.remove(key);
+        queuedChunks.remove(key);
+    }
+
+    private void enqueue(ChunkPos pos) {
+        long key = pos.pack();
+        if (chunkRenderers.containsKey(key) || !queuedChunks.add(key)) return;
+        pendingChunks.add(pos);
+    }
+
+    /** Queues every loaded chunk in range that has not been simulated yet. */
+    private void enqueueLoadedChunks() {
+        if (mc.player == null || mc.level == null) return;
+        ChunkPos center = mc.player.chunkPosition();
+        forEachChunkInRange(center.x(), center.z(), (x, z) -> {
+            long key = ChunkPos.pack(x, z);
+            if (chunkRenderers.containsKey(key)) return;
+            LevelChunk chunk = mc.level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false);
+            if (chunk != null) enqueue(new ChunkPos(x, z));
+        });
+    }
+
+    /** Simulates at most {@link #SWEEP_CHUNKS_PER_TICK} queued chunks. */
+    private void processPendingChunks() {
+        if (mc.level == null || mc.player == null) return;
+        ChunkPos center = mc.player.chunkPosition();
+        int budget = SWEEP_CHUNKS_PER_TICK;
+        while (budget-- > 0 && !pendingChunks.isEmpty()) {
+            ChunkPos pos = pendingChunks.poll();
+            long key = pos.pack();
+            queuedChunks.remove(key);
+            if (chunkRenderers.containsKey(key)) continue;
+            if (Math.abs(pos.x() - center.x()) + Math.abs(pos.z() - center.z()) > chunkRange) continue;
+            LevelChunk chunk = mc.level.getChunkSource().getChunk(pos.x(), pos.z(), ChunkStatus.FULL, false);
+            if (chunk != null) doMathOnChunk(chunk);
+        }
     }
 
     private void reload() {
         clear();
-        Long seed = SeedStore.getSeed();
-        if (seed == null || mc.level == null) return;
+        if (mc.level == null) return;
+        lastDimension = mc.level.dimension();
 
+        Long seed = SeedStore.getSeed();
+        if (seed == null) return;
         worldSeed = seed;
-        oreConfig = Ore.getRegistry(mc.level.dimension());
-        dimensionOres = oreConfig.values().stream().flatMap(List::stream).distinct().collect(Collectors.toList());
+
+        CachedOres cached = REGISTRIES.computeIfAbsent(lastDimension, dimension -> {
+            Map<ResourceKey<Biome>, List<Ore>> byBiome = Ore.getRegistry(dimension);
+            List<Ore> all = byBiome.values().stream()
+                .flatMap(List::stream)
+                .distinct()
+                .toList();
+            return new CachedOres(byBiome, all);
+        });
+        oreConfig = cached.byBiome();
+        dimensionOres = cached.all();
         biomeFallback = dimensionOres;
 
         if (mc.player != null) {
@@ -153,23 +276,13 @@ public class OreSim {
             lastPlayerChunkX = center.x();
             lastPlayerChunkZ = center.z();
         }
-        sweepLoadedChunks();
+        enqueueLoadedChunks();
     }
 
-    /** Simulates every loaded chunk in range that has not been simulated yet. */
-    private void sweepLoadedChunks() {
-        if (mc.player == null || mc.level == null) return;
-        ChunkPos center = mc.player.chunkPosition();
-        forEachChunkInRange(center.x(), center.z(), (cx, cz) -> {
-            LevelChunk chunk = mc.level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, false);
-            if (chunk != null) doMathOnChunk(chunk);
-        });
-    }
-
-    /** The diamond of chunks the overlay covers: {@code |dx| + |dz| <= CHUNK_RANGE}. */
-    private static void forEachChunkInRange(int centerX, int centerZ, ChunkConsumer consumer) {
-        for (int dz = -CHUNK_RANGE; dz <= CHUNK_RANGE; dz++) {
-            int width = CHUNK_RANGE - Math.abs(dz);
+    /** The diamond of chunks the overlay covers: {@code |dx| + |dz| <= chunkRange}. */
+    private void forEachChunkInRange(int centerX, int centerZ, ChunkConsumer consumer) {
+        for (int dz = -chunkRange; dz <= chunkRange; dz++) {
+            int width = chunkRange - Math.abs(dz);
             for (int dx = -width; dx <= width; dx++) {
                 consumer.accept(centerX + dx, centerZ + dz);
             }
@@ -181,56 +294,85 @@ public class OreSim {
         void accept(int x, int z);
     }
 
+    private record CachedOres(Map<ResourceKey<Biome>, List<Ore>> byBiome, List<Ore> all) {
+    }
+
     /**
      * Everything one rendered chunk needs, pre-computed at simulation time so
      * the per-frame cost is a flat array walk with no map lookups, no toggle
      * checks outside the type loop, and no style allocation.
      */
     private static final class RenderChunk {
-        /** Per {@link OreType#ordinal()}: packed positions, {@code null} when the chunk has none of that type. */
+        /** Per {@link OreType#ordinal()}: sorted packed positions, {@code null} when the chunk has none of that type. */
         private final long[][] positionsByType;
         /** Total number of boxes this chunk renders, for the cheap early-out. */
         private final int boxCount;
+        /** Union of every box in the chunk, used for frustum culling. */
+        private final AABB bounds;
 
-        RenderChunk(Map<Ore, Set<BlockPos>> ores) {
-            // Deduplicate across placements of the same ore type (e.g. the
-            // three iron placements) so overlapping veins don't draw twice.
-            HashMap<OreType, PackedPositions> builders = new HashMap<>();
-            for (Map.Entry<Ore, Set<BlockPos>> entry : ores.entrySet()) {
-                PackedPositions list = builders.computeIfAbsent(entry.getKey().type, t -> new PackedPositions());
-                for (BlockPos pos : entry.getValue()) {
-                    list.add(pos.asLong());
-                }
-            }
-            long[][] byType = new long[STYLES.length][];
+        RenderChunk(PackedPositions[] builders) {
+            long[][] byType = new long[builders.length][];
             int boxes = 0;
-            for (Map.Entry<OreType, PackedPositions> entry : builders.entrySet()) {
-                long[] positions = entry.getValue().toArray();
-                byType[entry.getKey().ordinal()] = positions;
+            int minX = Integer.MAX_VALUE;
+            int minY = Integer.MAX_VALUE;
+            int minZ = Integer.MAX_VALUE;
+            int maxX = Integer.MIN_VALUE;
+            int maxY = Integer.MIN_VALUE;
+            int maxZ = Integer.MIN_VALUE;
+            for (int type = 0; type < builders.length; type++) {
+                long[] positions = builders[type].toSortedUniqueArray();
+                if (positions.length == 0) continue;
+                byType[type] = positions;
                 boxes += positions.length;
+                for (long packed : positions) {
+                    int x = BlockPos.getX(packed);
+                    int y = BlockPos.getY(packed);
+                    int z = BlockPos.getZ(packed);
+                    if (x < minX) minX = x;
+                    if (y < minY) minY = y;
+                    if (z < minZ) minZ = z;
+                    if (x > maxX) maxX = x;
+                    if (y > maxY) maxY = y;
+                    if (z > maxZ) maxZ = z;
+                }
             }
             this.positionsByType = byType;
             this.boxCount = boxes;
+            this.bounds = boxes == 0 ? null
+                : new AABB(minX, minY, minZ, maxX + 1.0, maxY + 1.0, maxZ + 1.0);
         }
     }
 
-    /** Tiny growable long list with a linear-scan "already present" check. */
+    /**
+     * Growable long list. Duplicates are allowed while simulating and removed
+     * once per chunk by sorting, which replaces the old O(n^2) linear dedupe.
+     */
     private static final class PackedPositions {
+        private static final long[] EMPTY = new long[0];
         private long[] values = new long[32];
         private int size;
 
         void add(long value) {
-            for (int i = 0; i < size; i++) {
-                if (values[i] == value) return;
-            }
             if (size == values.length) {
                 values = Arrays.copyOf(values, size * 2);
             }
             values[size++] = value;
         }
 
-        long[] toArray() {
-            return size == values.length ? values : Arrays.copyOf(values, size);
+        void reset() {
+            size = 0;
+        }
+
+        long[] toSortedUniqueArray() {
+            if (size == 0) return EMPTY;
+            Arrays.sort(values, 0, size);
+            int unique = 1;
+            for (int i = 1; i < size; i++) {
+                if (values[i] != values[unique - 1]) {
+                    values[unique++] = values[i];
+                }
+            }
+            return Arrays.copyOf(values, unique);
         }
     }
 
@@ -245,14 +387,17 @@ public class OreSim {
         WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(0L));
         long populationSeed = random.setDecorationSeed(worldSeed, chunkX, chunkZ);
 
-        HashMap<Ore, Set<BlockPos>> h = new HashMap<>();
-        // (kept as a per-ore set during simulation; render-time grouping happens once below)
+        for (PackedPositions positions : scratchPositions) {
+            positions.reset();
+        }
+        biomeCache.clear();
+
         // Every ore of this dimension is attempted; the biome check below
         // filters each candidate position exactly, so scanning the full biome
         // palettes of nine chunks up front is unnecessary.
         for (Ore ore : dimensionOres) {
-            HashSet<BlockPos> ores = new HashSet<>();
             random.setFeatureSeed(populationSeed, ore.index, ore.step);
+            PackedPositions out = scratchPositions[ore.type.ordinal()];
 
             int repeat = ore.count.sample(random);
             for (int i = 0; i < repeat; i++) {
@@ -264,24 +409,30 @@ public class OreSim {
                 int y = ore.heightProvider.sample(random, ore.heightContext);
                 BlockPos origin = new BlockPos(x, y, z);
 
-                ResourceKey<Biome> biome = chunk.getNoiseBiome(x, y, z).unwrapKey().orElse(null);
+                ResourceKey<Biome> biome = biomeAt(chunk, x, y, z);
                 if (biome == null || !getDefaultOres(biome).contains(ore)) {
                     continue;
                 }
 
                 if (ore.scattered) {
-                    ores.addAll(generateHidden(world, random, origin, ore));
+                    generateHidden(world, random, origin, ore, out);
                 } else {
-                    ores.addAll(generateNormal(world, random, origin, ore));
+                    generateNormal(world, random, origin, ore, out);
                 }
-            }
-            if (!ores.isEmpty()) {
-                h.put(ore, ores);
             }
         }
         // Pre-bucket the simulated positions by ore type once, so each frame
         // only walks flat position arrays for the enabled types.
-        chunkRenderers.put(chunkKey, new RenderChunk(h));
+        chunkRenderers.put(chunkKey, new RenderChunk(scratchPositions));
+    }
+
+    /** Caches the 3D biome lookup per 4x4x4 section; biome noise is expensive. */
+    private ResourceKey<Biome> biomeAt(ChunkAccess chunk, int x, int y, int z) {
+        long key = BlockPos.asLong(x >> 2, y >> 2, z >> 2);
+        if (biomeCache.containsKey(key)) return biomeCache.get(key);
+        ResourceKey<Biome> biome = chunk.getNoiseBiome(x, y, z).unwrapKey().orElse(null);
+        biomeCache.put(key, biome);
+        return biome;
     }
 
     private List<Ore> getDefaultOres(ResourceKey<Biome> biomeRegistryKey) {
@@ -296,41 +447,116 @@ public class OreSim {
     // Rendering
     // ====================================
 
-    /** Emits a gizmo box for every simulated ore; called right before vanilla collects its gizmos. */
-    public void render() {
+    /**
+     * Submits the box edges for every simulated ore; called while the level
+     * collects its submits for the frame.
+     *
+     * <p>The geometry goes through the overlay's own render type (see
+     * {@link OverlayRenderType}) instead of {@code Gizmos.cuboid(...)
+     * .setAlwaysOnTop()}. Always-on-top gizmos are drawn in a dedicated vanilla
+     * pass whose depth handling other mods replace — malilib's world-last
+     * overlay support does exactly that — and when that happens the overlay
+     * silently stops rendering. Owning the pipeline keeps the through-wall look
+     * while leaving that pass to whoever else wants it.
+     */
+    public void render(LevelRenderContext context) {
         if (!active || mc.player == null || mc.level == null || oreConfig == null) return;
 
-        // One toggle snapshot per frame instead of an EnumSet lookup per
-        // ore group; toggles change via the GUI, never between frames.
+        // One toggle snapshot per frame, reused instead of allocating a new
+        // boolean array every frame.
         boolean[] enabled = OverlayToggles.snapshot();
         ChunkPos center = mc.player.chunkPosition();
-        forEachChunkInRange(center.x(), center.z(), (x, z) -> renderChunk(x, z, enabled));
+        Vec3 camera = context.levelState().cameraRenderState.pos;
+        // Vanilla captures this frustum for chunk culling; it is ready by the
+        // time the level submits are collected.
+        Frustum frustum = context.levelState().cameraRenderState.cullFrustum;
+        context.submitNodeCollector().submitCustomGeometry(
+            context.poseStack(),
+            OverlayRenderType.renderType(),
+            (pose, consumer) -> forEachChunkInRange(
+                center.x(), center.z(),
+                (x, z) -> renderChunk(pose, consumer, camera, frustum, x, z, enabled))
+        );
     }
 
-    private void renderChunk(int x, int z, boolean[] enabled) {
+    private void renderChunk(PoseStack.Pose pose, VertexConsumer consumer, Vec3 camera, Frustum frustum,
+                             int x, int z, boolean[] enabled) {
         RenderChunk chunk = chunkRenderers.get(ChunkPos.pack(x, z));
         if (chunk == null || chunk.boxCount == 0) return;
+        if (frustum != null && chunk.bounds != null && !frustum.isVisible(chunk.bounds)) return;
 
         long[][] positionsByType = chunk.positionsByType;
         for (int typeIndex = 0; typeIndex < positionsByType.length; typeIndex++) {
             long[] positions = positionsByType[typeIndex];
             if (positions == null || !enabled[typeIndex]) continue;
-            GizmoStyle style = STYLES[typeIndex];
+            int color = COLORS[typeIndex];
             // Purely seed-driven rendering: every simulated position is drawn
             // whether or not the player can already see it, and the client
             // world is never consulted — so anti-xray fake blocks can neither
             // suppress nor fake a box.
             for (long packed : positions) {
-                Gizmos.cuboid(BlockPos.of(packed), style).setAlwaysOnTop();
+                emitBox(pose, consumer, camera, positions,
+                    BlockPos.getX(packed), BlockPos.getY(packed), BlockPos.getZ(packed), color);
             }
         }
+    }
+
+    /**
+     * Emits the visible edges of one block-sized box in camera-relative space.
+     * Edges shared with a face-adjacent box of the same ore type are skipped,
+     * so a vein is drawn as one wireframe instead of a pile of individual cubes.
+     */
+    private static void emitBox(PoseStack.Pose pose, VertexConsumer consumer, Vec3 camera,
+                                long[] positions, int blockX, int blockY, int blockZ, int color) {
+        float x0 = (float) (blockX - camera.x);
+        float y0 = (float) (blockY - camera.y);
+        float z0 = (float) (blockZ - camera.z);
+        float x1 = x0 + 1.0F;
+        float y1 = y0 + 1.0F;
+        float z1 = z0 + 1.0F;
+
+        boolean west = has(positions, blockX - 1, blockY, blockZ);
+        boolean east = has(positions, blockX + 1, blockY, blockZ);
+        boolean down = has(positions, blockX, blockY - 1, blockZ);
+        boolean up = has(positions, blockX, blockY + 1, blockZ);
+        boolean north = has(positions, blockX, blockY, blockZ - 1);
+        boolean south = has(positions, blockX, blockY, blockZ + 1);
+
+        if (!down || !north) edge(pose, consumer, color, x0, y0, z0, x1, y0, z0);
+        if (!west || !north) edge(pose, consumer, color, x0, y0, z0, x0, y1, z0);
+        if (!west || !down) edge(pose, consumer, color, x0, y0, z0, x0, y0, z1);
+        if (!east || !north) edge(pose, consumer, color, x1, y0, z0, x1, y1, z0);
+        if (!up || !north) edge(pose, consumer, color, x1, y1, z0, x0, y1, z0);
+        if (!west || !up) edge(pose, consumer, color, x0, y1, z0, x0, y1, z1);
+        if (!west || !south) edge(pose, consumer, color, x0, y1, z1, x0, y0, z1);
+        if (!down || !south) edge(pose, consumer, color, x0, y0, z1, x1, y0, z1);
+        if (!east || !down) edge(pose, consumer, color, x1, y0, z1, x1, y0, z0);
+        if (!up || !south) edge(pose, consumer, color, x0, y1, z1, x1, y1, z1);
+        if (!east || !south) edge(pose, consumer, color, x1, y0, z1, x1, y1, z1);
+        if (!east || !up) edge(pose, consumer, color, x1, y1, z0, x1, y1, z1);
+    }
+
+    /** Sorted positions make the neighbor check a binary search. */
+    private static boolean has(long[] positions, int x, int y, int z) {
+        return Arrays.binarySearch(positions, BlockPos.asLong(x, y, z)) >= 0;
+    }
+
+    /** One line segment; the direction doubles as the line normal, as vanilla's line renderers do. */
+    private static void edge(PoseStack.Pose pose, VertexConsumer consumer, int color,
+                             float x0, float y0, float z0, float x1, float y1, float z1) {
+        float nx = x1 - x0;
+        float ny = y1 - y0;
+        float nz = z1 - z0;
+        consumer.addVertex(pose, x0, y0, z0).setColor(color).setNormal(pose, nx, ny, nz).setLineWidth(LINE_WIDTH);
+        consumer.addVertex(pose, x1, y1, z1).setColor(color).setNormal(pose, nx, ny, nz).setLineWidth(LINE_WIDTH);
     }
 
     // ====================================
     // Vanilla ore generation
     // ====================================
 
-    private List<BlockPos> generateNormal(ClientLevel world, WorldgenRandom random, BlockPos blockPos, Ore ore) {
+    private void generateNormal(ClientLevel world, WorldgenRandom random, BlockPos blockPos, Ore ore,
+                                PackedPositions out) {
         int veinSize = ore.size;
         float f = random.nextFloat() * 3.1415927F;
         float g = (float) veinSize / 8.0F;
@@ -348,19 +574,30 @@ public class OreSim {
         int r = 2 * (2 + i);
         for (int s = n; s <= n + q; ++s) {
             for (int t = p; t <= p + q; ++t) {
-                if (o <= world.getHeight(Heightmap.Types.MOTION_BLOCKING, s, t)) {
-                    return generateVeinPart(world, random, veinSize, d, e, h, j, l, m, n, o, p, q, r, ore);
+                // Vanilla uses OCEAN_FLOOR_WG, which only exists during worldgen
+                // and is not synced to the client. OCEAN_FLOOR is LIVE_WORLD, not
+                // CLIENT, so reading it here made the client prime a heightmap
+                // from live blocks and still left no reliable value for chunks
+                // that were not loaded yet. Use the closest client-synced map:
+                // it is still not the exact pre-feature height, but it is stable,
+                // available for every loaded chunk, and excludes leaves.
+                if (o <= world.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, s, t)) {
+                    generateVeinPart(world, random, veinSize, d, e, h, j, l, m, n, o, p, q, r, ore, out);
+                    return;
                 }
             }
         }
-        return new ArrayList<>();
     }
 
-    private List<BlockPos> generateVeinPart(ClientLevel world, WorldgenRandom random, int veinSize, double startX, double endX, double startZ, double endZ, double startY, double endY, int x, int y, int z, int size, int i, Ore ore) {
-        BitSet bitSet = new BitSet(size * i * size);
-        BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
-        double[] ds = new double[veinSize * 4];
-        List<BlockPos> poses = new ArrayList<>();
+    private void generateVeinPart(ClientLevel world, WorldgenRandom random, int veinSize, double startX, double endX,
+                                  double startZ, double endZ, double startY, double endY, int x, int y, int z,
+                                  int size, int i, Ore ore, PackedPositions out) {
+        veinBits.clear();
+        int needed = veinSize * 4;
+        if (veinData.length < needed) {
+            veinData = new double[needed];
+        }
+        double[] ds = veinData;
         int n;
         double p;
         double q;
@@ -419,11 +656,11 @@ public class OreSim {
                                     double am = ((double) al + 0.5D - aa) / u;
                                     if (ai * ai + ak * ak + am * am < 1.0D) {
                                         int an = ah - x + (aj - y) * size + (al - z) * size * i;
-                                        if (!bitSet.get(an)) {
-                                            bitSet.set(an);
-                                            mutable.set(ah, aj, al);
-                                            if (!world.isOutsideBuildHeight(aj) && canPlaceOre(world, random, mutable, ore)) {
-                                                poses.add(mutable.immutable());
+                                        if (!veinBits.get(an)) {
+                                            veinBits.set(an);
+                                            mutablePos.set(ah, aj, al);
+                                            if (!world.isOutsideBuildHeight(aj) && canPlaceOre(world, random, mutablePos, ore)) {
+                                                out.add(mutablePos.asLong());
                                             }
                                         }
                                     }
@@ -434,23 +671,21 @@ public class OreSim {
                 }
             }
         }
-        return poses;
     }
 
-    private List<BlockPos> generateHidden(ClientLevel world, WorldgenRandom random, BlockPos origin, Ore ore) {
-        List<BlockPos> poses = new ArrayList<>();
+    private void generateHidden(ClientLevel world, WorldgenRandom random, BlockPos origin, Ore ore,
+                                PackedPositions out) {
         int count = random.nextInt(ore.size + 1);
         for (int j = 0; j < count; ++j) {
             int size = Math.min(j, 7);
             int x = randomCoord(random, size) + origin.getX();
             int y = randomCoord(random, size) + origin.getY();
             int z = randomCoord(random, size) + origin.getZ();
-            BlockPos pos = new BlockPos(x, y, z);
-            if (canPlaceOre(world, random, pos, ore)) {
-                poses.add(pos);
+            mutablePos.set(x, y, z);
+            if (canPlaceOre(world, random, mutablePos, ore)) {
+                out.add(mutablePos.asLong());
             }
         }
-        return poses;
     }
 
     private int randomCoord(WorldgenRandom random, int size) {

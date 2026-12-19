@@ -3,7 +3,10 @@
   "package": "dev.gumark.oresim.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
-    "HeightContextMixin"
+    "HeightContextMixin",
+    "HeightContextSeaLevelMixin",
+    "RenderPipelinesMixin",
+    "RenderTypeInvoker"
   ],
   "injectors": {
     "defaultRequire": 1

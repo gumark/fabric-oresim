@@ -15,6 +15,11 @@ def flavor = mcVersion == '26.3' ? 'mc263' : 'mc262'
 sourceSets.main.java.srcDir("src/${flavor}/java")
 sourceSets.main.resources.srcDir("src/${flavor}/resources")
 
+// The overlay render pipeline is built against each version's own pipeline API
+// (26.1.2, 26.2 and 26.3 all differ), so it gets one directory per target.
+def renderFlavor = mcVersion == '26.3' ? 'render263' : (mcVersion == '26.1.2' ? 'render261' : 'render262')
+sourceSets.main.java.srcDir("src/${renderFlavor}/java")
+
 version = project.mod_version
 group = project.maven_group
 

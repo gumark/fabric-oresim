@@ -15,6 +15,7 @@ own client-side mod.
 | Toggle the overlay | **X** key (rebindable in Controls) |
 | Set the world seed | `/setoresimseed <seed>` |
 | Choose what is shown | `/oresim` opens the toggle GUI |
+| Change the simulation radius | `/oresimrange <1-16>` (default 5 chunks) |
 
 - **Singleplayer:** the seed is detected automatically — just press **X**.
 - **Multiplayer:** run `/setoresimseed <seed>` once per world, then press **X**.
@@ -64,7 +65,8 @@ gradle build -Pmc=26.1.2 -Pfapi=0.155.3+26.1.2
 
 - Rendering uses the vanilla gizmo system and is always drawn on top, so ores
   are visible through terrain.
-- The overlay covers a 5-chunk taxi-cap radius around the player.
+- The overlay covers a 5-chunk taxi-cap radius around the player by default;
+  `/oresimrange <1-16>` changes it for the session.
 - World edits by players (or anything that changes blocks before the
   simulation sees the chunk) can cause rare false positives. Because rendering
   is seed-only, boxes stay even after the ore itself has been mined out.

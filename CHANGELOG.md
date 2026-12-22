@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.3] — 2026-12-22
+
 ### Added
 - **Minecraft 26.4 support** — builds a 26.4 jar alongside 26.1.2, 26.2 and
   26.3, with a dedicated compat/render overlay for 26.4's height context, biome

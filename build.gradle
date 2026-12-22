@@ -10,14 +10,35 @@ def fapiVersion = (findProperty('fapi') ?: project.fabric_api_version).toString(
 def javaRelease = (findProperty('jrelease') ?: '25').toString()
 
 // Sources and resources that differ between Minecraft API generations live in
-// overlay directories: src/mc263 for 26.3, src/mc262 for 26.1/26.2.
-def flavor = mcVersion == '26.3' ? 'mc263' : 'mc262'
+// overlay directories: src/mc264 for 26.4, src/mc263 for 26.3, src/mc262 for
+// 26.1/26.2.
+def flavor
+def renderFlavor
+switch (mcVersion) {
+    case '26.1.2':
+        flavor = 'mc262'
+        renderFlavor = 'render261'
+        break
+    case '26.2':
+        flavor = 'mc262'
+        renderFlavor = 'render262'
+        break
+    case '26.3':
+        flavor = 'mc263'
+        renderFlavor = 'render263'
+        break
+    case '26.4':
+        flavor = 'mc264'
+        renderFlavor = 'render264'
+        break
+    default:
+        throw new GradleException("Unsupported Minecraft version: ${mcVersion}")
+}
 sourceSets.main.java.srcDir("src/${flavor}/java")
 sourceSets.main.resources.srcDir("src/${flavor}/resources")
 
 // The overlay render pipeline is built against each version's own pipeline API
-// (26.1.2, 26.2 and 26.3 all differ), so it gets one directory per target.
-def renderFlavor = mcVersion == '26.3' ? 'render263' : (mcVersion == '26.1.2' ? 'render261' : 'render262')
+// (26.1.2, 26.2, 26.3 and 26.4 all differ), so it gets one directory per target.
 sourceSets.main.java.srcDir("src/${renderFlavor}/java")
 
 version = project.mod_version

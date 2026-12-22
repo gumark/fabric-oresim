@@ -7,15 +7,16 @@ import net.minecraft.network.chat.Component;
 
 /**
  * The {@code /oresim} overlay configuration screen: one on/off toggle per
- * ore type.
+ * ore type. The title is drawn by the version-specific {@code OreSimScreen}
+ * subclass because {@code Screen.extractRenderState} changed signature in 26.4.
  */
-public class OreSimScreen extends Screen {
-    private static final Component TITLE = Component.literal("OreSim by gumark");
+public abstract class OreSimScreenBase extends Screen {
+    protected static final Component TITLE = Component.literal("OreSim by gumark");
     private static final int BUTTON_WIDTH = 150;
     private static final int BUTTON_HEIGHT = 20;
     private static final int GAP = 4;
 
-    public OreSimScreen() {
+    protected OreSimScreenBase() {
         super(TITLE);
     }
 
@@ -44,12 +45,6 @@ public class OreSimScreen extends Screen {
 
     private static Component label(OreType type) {
         return Component.literal(type.label + ": " + (OverlayToggles.isEnabled(type) ? "ON" : "OFF"));
-    }
-
-    @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-        super.extractRenderState(graphics, mouseX, mouseY, delta);
-        graphics.centeredText(this.font, TITLE, this.width / 2, 15, 0xFFFFFFFF);
     }
 
     @Override

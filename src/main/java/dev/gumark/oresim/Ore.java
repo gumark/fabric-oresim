@@ -11,12 +11,10 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.valueproviders.ConstantInt;
 import net.minecraft.util.valueproviders.IntProvider;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.FeatureSorter;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.WorldDimensions;
-import net.minecraft.world.level.levelgen.WorldGenerationContext;
 import net.minecraft.world.level.levelgen.heightproviders.HeightProvider;
 import net.minecraft.world.level.levelgen.placement.CountPlacement;
 import net.minecraft.world.level.levelgen.placement.HeightRangePlacement;
@@ -40,7 +38,7 @@ public class Ore {
     public int index;
     public IntProvider count = ConstantInt.of(1);
     public HeightProvider heightProvider;
-    public WorldGenerationContext heightContext;
+    public Compat.HeightContext heightContext;
     public float rarity = 1;
     public float discardOnAirChance;
     public int size;
@@ -55,7 +53,7 @@ public class Ore {
 
         int bottom = Minecraft.getInstance().level.getMinY();
         int height = Minecraft.getInstance().level.dimensionType().logicalHeight();
-        this.heightContext = new WorldGenerationContext(null, LevelHeightAccessor.create(bottom, height));
+        this.heightContext = Compat.heightContext(bottom, height, Minecraft.getInstance().level.getSeaLevel());
 
         for (PlacementModifier modifier : feature.placement()) {
             if (modifier instanceof CountPlacement countPlacement) {

@@ -5,6 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Minecraft 26.4 support** — builds a 26.4 jar alongside 26.1.2, 26.2 and
+  26.3, with a dedicated compat/render overlay for 26.4's height context, biome
+  lookup, screen render hook, level render context and dynamic line pipeline.
+- **GitHub Actions CI** — matrix workflow builds and uploads one jar per
+  supported Minecraft version.
+
+### Changed
+- Updated Fabric Loom to 1.20.2 and the Gradle wrapper to 9.9.4 (required to
+  resolve 26.4 metadata).
+
 ## [1.1.2] — 2026-11-08
 
 ### Fixed

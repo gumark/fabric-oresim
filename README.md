@@ -1,6 +1,6 @@
 # OreSim by gumark
 
-A standalone Fabric mod for **Minecraft 26.x** (26.1.2 – 26.3) that predicts where ores generated
+A standalone Fabric mod for **Minecraft 26.x** (26.1.2 – 26.4) that predicts where ores generated
 from the world seed and renders them as colored boxes through walls — no xray
 resource pack, no Meteor Client required.
 
@@ -33,7 +33,7 @@ the current dimension, so the positions match what the game actually generated.
 
 ## Requirements
 
-- Minecraft 26.1.2, 26.2, or 26.3 — use the jar matching your game version
+- Minecraft 26.1.2, 26.2, 26.3, or 26.4 — use the jar matching your game version
   (every jar name ends in `-mc<minecraft-version>`)
 - [Fabric Loader](https://fabricmc.net/use/) 0.19+
 - [Fabric API](https://modrinth.com/mod/fabric-api) for your Minecraft version
@@ -47,19 +47,24 @@ yet.
 Requires JDK 25.
 
 ```bash
-gradle build        # or ./gradlew build after generating the wrapper
+./gradlew build        # builds the default target from gradle.properties (26.3)
 ```
 
 The mod jar is written to
 `build/libs/oresim-by-gumark-<version>-mc<minecraft-version>.jar`.
 
-To build for another Minecraft version of the same API generation, override the
-target versions (use the matching Fabric API build):
+To build for another supported Minecraft version, override the target and use
+the matching Fabric API build:
 
 ```bash
-gradle build -Pmc=26.2 -Pfapi=0.161.0+26.2
-gradle build -Pmc=26.1.2 -Pfapi=0.155.3+26.1.2
+./gradlew build -Pmc=26.1.2 -Pfapi=0.155.5+26.1.2
+./gradlew build -Pmc=26.2 -Pfapi=0.161.2+26.2
+./gradlew build -Pmc=26.3 -Pfapi=0.170.0+26.3
+./gradlew build -Pmc=26.4 -Pfapi=0.169.4+26.4
 ```
+
+GitHub Actions runs all four builds on every push to `main` and pull request,
+uploading one jar per Minecraft version as a workflow artifact.
 
 ## Notes
 

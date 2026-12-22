@@ -5,9 +5,19 @@ import dev.gumark.oresim.Target;
 import dev.gumark.oresim.mixin.CountPlacementModifierAccessor;
 import dev.gumark.oresim.mixin.HeightRangePlacementModifierAccessor;
 import dev.gumark.oresim.mixin.RarityFilterPlacementModifierAccessor;
+import net.fabricmc.fabric.api.client.rendering.v1.level.AbstractLevelRenderContext;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.util.RandomSource;
 import net.minecraft.util.valueproviders.IntProvider;
+import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.levelgen.WorldGenerationContext;
 import net.minecraft.world.level.levelgen.feature.ScatteredOreFeature;
 import net.minecraft.world.level.levelgen.feature.OreFeature;
 import net.minecraft.world.level.levelgen.feature.configurations.OreConfiguration;
@@ -31,6 +41,28 @@ public final class Compat {
 
     /** Ore parameters read from a vanilla placed feature. */
     public record OreData(float discardOnAirChance, int size, List<Target> targets, boolean scattered) {
+    }
+
+    /** Height range used to sample ore placement heights. */
+    public record HeightContext(WorldGenerationContext context) {
+    }
+
+    public static HeightContext heightContext(int minY, int height, int seaLevel) {
+        return new HeightContext(new WorldGenerationContext(null, LevelHeightAccessor.create(minY, height)));
+    }
+
+    public static int sampleHeight(HeightProvider provider, RandomSource random, HeightContext context) {
+        return provider.sample(random, context.context());
+    }
+
+    public static ResourceKey<Biome> biomeKey(ChunkAccess chunk, int x, int y, int z) {
+        return chunk.getNoiseBiome(x, y, z).unwrapKey().orElse(null);
+    }
+
+    public static void submitCustomGeometry(AbstractLevelRenderContext context, RenderType renderType,
+                                            SubmitNodeCollector.CustomGeometryRenderer renderer) {
+        LevelRenderContext levelContext = (LevelRenderContext) context;
+        levelContext.submitNodeCollector().submitCustomGeometry(levelContext.poseStack(), renderType, renderer);
     }
 
     public static OreData oreData(PlacedFeature feature) {

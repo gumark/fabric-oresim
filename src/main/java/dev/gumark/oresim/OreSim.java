@@ -2,8 +2,9 @@ package dev.gumark.oresim;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.gumark.oresim.compat.Compat;
 import dev.gumark.oresim.render.OverlayRenderType;
-import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
+import net.fabricmc.fabric.api.client.rendering.v1.level.AbstractLevelRenderContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.culling.Frustum;
@@ -406,7 +407,7 @@ public class OreSim {
                 }
                 int x = random.nextInt(16) + chunkX;
                 int z = random.nextInt(16) + chunkZ;
-                int y = ore.heightProvider.sample(random, ore.heightContext);
+                int y = Compat.sampleHeight(ore.heightProvider, random, ore.heightContext);
                 BlockPos origin = new BlockPos(x, y, z);
 
                 ResourceKey<Biome> biome = biomeAt(chunk, x, y, z);
@@ -430,7 +431,7 @@ public class OreSim {
     private ResourceKey<Biome> biomeAt(ChunkAccess chunk, int x, int y, int z) {
         long key = BlockPos.asLong(x >> 2, y >> 2, z >> 2);
         if (biomeCache.containsKey(key)) return biomeCache.get(key);
-        ResourceKey<Biome> biome = chunk.getNoiseBiome(x, y, z).unwrapKey().orElse(null);
+        ResourceKey<Biome> biome = Compat.biomeKey(chunk, x, y, z);
         biomeCache.put(key, biome);
         return biome;
     }
@@ -459,7 +460,7 @@ public class OreSim {
      * silently stops rendering. Owning the pipeline keeps the through-wall look
      * while leaving that pass to whoever else wants it.
      */
-    public void render(LevelRenderContext context) {
+    public void render(AbstractLevelRenderContext context) {
         if (!active || mc.player == null || mc.level == null || oreConfig == null) return;
 
         // One toggle snapshot per frame, reused instead of allocating a new
@@ -470,8 +471,8 @@ public class OreSim {
         // Vanilla captures this frustum for chunk culling; it is ready by the
         // time the level submits are collected.
         Frustum frustum = context.levelState().cameraRenderState.cullFrustum;
-        context.submitNodeCollector().submitCustomGeometry(
-            context.poseStack(),
+        Compat.submitCustomGeometry(
+            context,
             OverlayRenderType.renderType(),
             (pose, consumer) -> forEachChunkInRange(
                 center.x(), center.z(),

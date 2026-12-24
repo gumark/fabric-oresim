@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.4] — 2026-12-23
+
+### Added
+- **Minecraft 26.4.1 support** — builds a 26.4.1 jar alongside 26.1.2, 26.2,
+  26.3 and 26.4 using the 26.4 compat/render overlay and Fabric API
+  `0.170.1+26.4.1`.
+- **GitHub Actions** — the build matrix now includes 26.4.1.
+
 ## [1.1.3] — 2026-12-22
 
 ### Added

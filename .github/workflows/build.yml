@@ -25,6 +25,8 @@ jobs:
             fapi: '0.170.0+26.3'
           - mc: '26.4'
             fapi: '0.169.4+26.4'
+          - mc: '26.4.1'
+            fapi: '0.170.1+26.4.1'
     steps:
       - name: Checkout
         uses: actions/checkout@v4

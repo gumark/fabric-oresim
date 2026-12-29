@@ -1,6 +1,5 @@
 package dev.gumark.oresim;
 
-import net.minecraft.client.Minecraft;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.HolderSet;
@@ -13,6 +12,8 @@ import net.minecraft.util.valueproviders.IntProvider;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.FeatureSorter;
+import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
+import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.WorldDimensions;
 import net.minecraft.world.level.levelgen.heightproviders.HeightProvider;
@@ -38,7 +39,6 @@ public class Ore {
     public int index;
     public IntProvider count = ConstantInt.of(1);
     public HeightProvider heightProvider;
-    public Compat.HeightContext heightContext;
     public float rarity = 1;
     public float discardOnAirChance;
     public int size;
@@ -50,10 +50,6 @@ public class Ore {
         this.step = step;
         this.index = index;
         this.type = type;
-
-        int bottom = Minecraft.getInstance().level.getMinY();
-        int height = Minecraft.getInstance().level.dimensionType().logicalHeight();
-        this.heightContext = Compat.heightContext(bottom, height, Minecraft.getInstance().level.getSeaLevel());
 
         for (PlacementModifier modifier : feature.placement()) {
             if (modifier instanceof CountPlacement countPlacement) {
@@ -81,21 +77,28 @@ public class Ore {
         OreType type
     ) {
         PlacedFeature orePlacement = oreRegistry.getOrThrow(oreKey).value();
-        int index = indexer.get(genStep).indexMapping().applyAsInt(orePlacement);
-        map.put(orePlacement, new Ore(orePlacement, genStep, index, type));
+        if (genStep >= indexer.size()) return;
+        var step = indexer.get(genStep);
+        if (step.features().contains(orePlacement)) {
+            int index = step.indexMapping().applyAsInt(orePlacement);
+            map.put(orePlacement, new Ore(orePlacement, genStep, index, type));
+        }
     }
 
-    /** Builds the biome &rarr; ores map for the given dimension from vanilla's placed features. */
-    public static Map<ResourceKey<Biome>, List<Ore>> getRegistry(ResourceKey<Level> dimension) {
+    static ResourceKey<LevelStem> vanillaStem(ResourceKey<Level> dimension, Holder<DimensionType> type) {
+        if (dimension.equals(Level.NETHER)) return LevelStem.NETHER;
+        if (dimension.equals(Level.END)) return LevelStem.END;
+        if (type.is(BuiltinDimensionTypes.NETHER)) return LevelStem.NETHER;
+        if (type.is(BuiltinDimensionTypes.END)) return LevelStem.END;
+        return LevelStem.OVERWORLD;
+    }
+
+    /** Builds the biome &rarr; ores map from the matching vanilla generator. */
+    static Map<ResourceKey<Biome>, List<Ore>> getRegistry(ResourceKey<LevelStem> stemKey) {
         HolderLookup.Provider registry = Compat.worldLookup();
         HolderLookup.RegistryLookup<PlacedFeature> features = registry.lookupOrThrow(Registries.PLACED_FEATURE);
         WorldPreset worldPreset = registry.lookupOrThrow(Registries.WORLD_PRESET).getOrThrow(WorldPresets.NORMAL).value();
         WorldDimensions dimensions = worldPreset.createWorldDimensions();
-
-        ResourceKey<LevelStem> stemKey;
-        if (dimension == Level.NETHER) stemKey = LevelStem.NETHER;
-        else if (dimension == Level.END) stemKey = LevelStem.END;
-        else stemKey = LevelStem.OVERWORLD;
 
         LevelStem stem = dimensions.get(stemKey).orElseThrow();
 

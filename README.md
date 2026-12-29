@@ -13,6 +13,8 @@ own client-side mod.
 | Action | How |
 | --- | --- |
 | Toggle the overlay | **X** key (rebindable in Controls) |
+| Enable or disable without the hotkey | `/oresim on` or `/oresim off` |
+| Check the overlay and prediction counts | `/oresim status` |
 | Set the world seed | `/setoresimseed <seed>` |
 | Choose what is shown | `/oresim` opens the toggle GUI |
 | Change the simulation radius | `/oresimrange <1-16>` (default 5 chunks) |

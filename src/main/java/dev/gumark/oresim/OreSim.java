@@ -8,6 +8,7 @@ import net.fabricmc.fabric.api.client.rendering.v1.level.AbstractLevelRenderCont
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.network.chat.Component;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
@@ -20,11 +21,14 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayDeque;
 import java.util.Arrays;
@@ -45,6 +49,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * to standalone Fabric on Minecraft 26.3.
  */
 public class OreSim {
+    private static final Logger LOGGER = LoggerFactory.getLogger("oresim");
+
     /** Default number of chunks around the player that are simulated and rendered. */
     public static final int CHUNK_RANGE = 5;
 
@@ -69,8 +75,7 @@ public class OreSim {
     private final BlockPos.MutableBlockPos mutablePos = new BlockPos.MutableBlockPos();
     /** Pre-built color per {@link OreType#ordinal()}; render never looks an enum up. */
     private static final int[] COLORS = new int[OreType.values().length];
-    /** The biome -&gt; ore registry is seed-independent, so build it once per dimension. */
-    private static final Map<ResourceKey<Level>, CachedOres> REGISTRIES = new ConcurrentHashMap<>();
+    private static final Map<ResourceKey<LevelStem>, CachedOres> REGISTRIES = new ConcurrentHashMap<>();
 
     static {
         for (OreType type : OreType.values()) {
@@ -85,6 +90,7 @@ public class OreSim {
     }
 
     private long worldSeed;
+    private Compat.HeightContext heightContext;
     private Map<ResourceKey<Biome>, List<Ore>> oreConfig;
     /** Ore list used for chunks inside biomes that carry no specific ore list. */
     private List<Ore> biomeFallback = List.of();
@@ -105,21 +111,29 @@ public class OreSim {
     }
 
     public void setActive(boolean active) {
-        if (this.active == active) return;
+        if (this.active == active) {
+            announce("already " + (active ? "enabled" : "disabled"));
+            return;
+        }
         this.active = active;
 
         if (active) {
             if (SeedStore.getSeed() == null) {
                 this.active = false;
-                if (mc.player != null) {
-                    mc.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
-                        "OreSim: no seed set. Use /setoresimseed <seed> first."));
-                }
+                announce("no seed set. Use /setoresimseed <seed> first.");
                 return;
             }
             reload();
         } else {
             clear();
+        }
+        announce(active ? "enabled" : "disabled");
+    }
+
+    private void announce(String message) {
+        LOGGER.info("OreSim: {}", message);
+        if (mc.player != null) {
+            mc.player.sendOverlayMessage(Component.literal("OreSim: " + message));
         }
     }
 
@@ -152,6 +166,34 @@ public class OreSim {
 
     public int chunkRange() {
         return chunkRange;
+    }
+
+    Component status() {
+        if (!active) {
+            return Component.literal("OreSim: off. Use /oresim on to enable it.");
+        }
+        if (mc.level == null || mc.player == null || oreConfig == null) {
+            return Component.literal("OreSim: on, but the simulation is not ready in this world.");
+        }
+
+        ChunkPos center = mc.player.chunkPosition();
+        boolean[] enabled = OverlayToggles.snapshot();
+        int[] counts = new int[3];
+        forEachChunkInRange(center.x(), center.z(), (x, z) -> {
+            RenderChunk chunk = chunkRenderers.get(ChunkPos.pack(x, z));
+            if (chunk == null) return;
+            counts[0]++;
+            counts[1] += chunk.boxCount;
+            for (int type = 0; type < enabled.length; type++) {
+                long[] positions = chunk.positionsByType[type];
+                if (enabled[type] && positions != null) counts[2] += positions.length;
+            }
+        });
+        BlockPos pos = mc.player.blockPosition();
+        return Component.literal("OreSim: on in " + mc.level.dimension().identifier()
+            + " at " + pos.getX() + ", " + pos.getY() + ", " + pos.getZ()
+            + " | " + chunkRange + "-chunk radius, " + counts[0] + " simulated, " + queuedChunks.size() + " queued"
+            + " | " + counts[2] + " enabled ore positions out of " + counts[1] + " predicted.");
     }
 
     /**
@@ -257,11 +299,16 @@ public class OreSim {
         lastDimension = mc.level.dimension();
 
         Long seed = SeedStore.getSeed();
-        if (seed == null) return;
+        if (seed == null) {
+            active = false;
+            return;
+        }
         worldSeed = seed;
 
-        CachedOres cached = REGISTRIES.computeIfAbsent(lastDimension, dimension -> {
-            Map<ResourceKey<Biome>, List<Ore>> byBiome = Ore.getRegistry(dimension);
+        ResourceKey<LevelStem> stem = Ore.vanillaStem(lastDimension, mc.level.dimensionTypeRegistration());
+        heightContext = Compat.heightContext(mc.level.getMinY(), mc.level.dimensionType().logicalHeight(), mc.level.getSeaLevel());
+        CachedOres cached = REGISTRIES.computeIfAbsent(stem, key -> {
+            Map<ResourceKey<Biome>, List<Ore>> byBiome = Ore.getRegistry(key);
             List<Ore> all = byBiome.values().stream()
                 .flatMap(List::stream)
                 .distinct()
@@ -407,7 +454,7 @@ public class OreSim {
                 }
                 int x = random.nextInt(16) + chunkX;
                 int z = random.nextInt(16) + chunkZ;
-                int y = Compat.sampleHeight(ore.heightProvider, random, ore.heightContext);
+                int y = Compat.sampleHeight(ore.heightProvider, random, heightContext);
                 BlockPos origin = new BlockPos(x, y, z);
 
                 ResourceKey<Biome> biome = biomeAt(chunk, x, y, z);

@@ -16,6 +16,8 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * OreSim by gumark - predicts and renders ore locations from the world seed.
@@ -24,6 +26,7 @@ import net.minecraft.resources.Identifier;
  */
 public class OreSimClient implements ClientModInitializer {
     public static final String MOD_ID = "oresim";
+    private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
     private final OreSim oreSim = new OreSim();
     private KeyMapping toggleKey;
@@ -47,7 +50,10 @@ public class OreSimClient implements ClientModInitializer {
         // The seed is persisted here on disconnect and dropped, so it can
         // never carry over to a different server. Singleplayer reads the real
         // seed from the integrated server and is unaffected.
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> SeedStore.rememberCurrentServerSeed());
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            oreSim.clear();
+            SeedStore.rememberCurrentServerSeed();
+        });
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
             Long remembered = SeedStore.restoredSeedOrNull();
             if (remembered != null) {
@@ -57,14 +63,28 @@ public class OreSimClient implements ClientModInitializer {
         });
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
-            dispatcher.register(ClientCommands.literal("oresim").executes(context -> {
-                // Opening the screen from inside the chat submit path would be
-                // undone by ChatScreen's own close sequence (it calls
-                // gui.setScreen(null) right after the command returns), so
-                // queue the screen for the next client tick instead.
-                openGuiQueued = true;
-                return 1;
-            }));
+            dispatcher.register(ClientCommands.literal("oresim")
+                .executes(context -> {
+                    // Opening the screen from inside the chat submit path would be
+                    // undone by ChatScreen's own close sequence (it calls
+                    // gui.setScreen(null) right after the command returns), so
+                    // queue the screen for the next client tick instead.
+                    openGuiQueued = true;
+                    return 1;
+                })
+                .then(ClientCommands.literal("on").executes(context -> {
+                    oreSim.setActive(true);
+                    return 1;
+                }))
+                .then(ClientCommands.literal("off").executes(context -> {
+                    oreSim.setActive(false);
+                    return 1;
+                }))
+                .then(ClientCommands.literal("status").executes(context -> {
+                    context.getSource().sendFeedback(oreSim.status());
+                    return 1;
+                }))
+            );
 
             dispatcher.register(ClientCommands.literal("oresimrange")
                 .then(ClientCommands.argument("chunks", IntegerArgumentType.integer(1, 16))
@@ -104,6 +124,7 @@ public class OreSimClient implements ClientModInitializer {
             Minecraft.getInstance().setScreenAndShow(new OreSimScreen());
         }
         while (toggleKey.consumeClick()) {
+            LOGGER.info("OreSim hotkey pressed");
             oreSim.toggle();
         }
         oreSim.tick();

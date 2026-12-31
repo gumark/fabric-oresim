@@ -69,6 +69,19 @@ the matching Fabric API build:
 GitHub Actions runs all five builds on every push to `main` and pull request,
 uploading one jar per Minecraft version as a workflow artifact.
 
+## Releasing
+
+Publishing a GitHub release uploads each attached
+`oresim-by-gumark-<version>-mc<minecraft-version>.jar` to the
+[CurseForge project](https://www.curseforge.com/minecraft/mc-mods/seed-xray)
+through the `Publish to CurseForge` workflow. Attach the jars before publishing
+the release.
+
+The repository needs a `CURSEFORGE_API_KEY` Actions secret containing a token
+from https://authors.curseforge.com/#/settings/api-tokens. To publish an
+existing release manually, run the **Publish to CurseForge** workflow from the
+Actions tab and enter its tag.
+
 ## Notes
 
 - Rendering uses the vanilla gizmo system and is always drawn on top, so ores
